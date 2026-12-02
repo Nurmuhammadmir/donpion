@@ -6,6 +6,8 @@ import SiteSettings from "../models/SiteSettings.js";
 import StockEntry from "../models/StockEntry.js";
 import Branch from "../models/Branch.js";
 import { sendTelegramMessage, sendTelegramPhoto } from "../utils/telegramBot.js";
+import { notifyManagersNewOrder } from "../utils/managerTelegramBot.js";
+import { escapeHtml } from "../utils/escapeHtml.js";
 import { deductFlowersForSale, restoreFlowersForCancel } from "../utils/bouquetStock.js";
 import { loadPricingDefaults, buildItemCostSnapshot } from "../utils/bouquetPricing.js";
 import { parseRange } from "../utils/dateRange.js";
@@ -14,32 +16,37 @@ import { applyOrderPayment, reverseOrderPayment } from "../utils/cashBalance.js"
 const PAYMENT_METHOD_LABELS = { cash: "Наличными", card: "Картой", online: "Онлайн" };
 
 function buildOrderAlertText(order) {
-  const itemsText = order.items.map((i) => `• ${i.name} × ${i.quantity} — ${(i.price * i.quantity).toLocaleString("ru-RU")} сум`).join("\n");
+  const itemsText = order.items
+    .map((i) => `• ${escapeHtml(i.name)} × ${i.quantity} — ${(i.price * i.quantity).toLocaleString("ru-RU")} сум`)
+    .join("\n");
   const lines = [
-    `🛍 <b>Новый заказ ${order.orderNumber}</b>`,
+    `🛍 <b>Новый заказ ${escapeHtml(order.orderNumber)}</b>`,
     "",
-    `Клиент: ${order.customer.name}`,
-    `Телефон: ${order.customer.phone}`,
+    `Клиент: ${escapeHtml(order.customer.name)}`,
+    `Телефон: ${escapeHtml(order.customer.phone)}`,
   ];
   if (order.fulfillmentMethod === "pickup") {
-    if (order.pickupBranch?.name) lines.push(`Самовывоз: ${order.pickupBranch.name} (${order.pickupBranch.address})`);
+    if (order.pickupBranch?.name) {
+      lines.push(`Самовывоз: ${escapeHtml(order.pickupBranch.name)} (${escapeHtml(order.pickupBranch.address)})`);
+    }
   } else {
-    if (order.customer.address) lines.push(`Адрес: ${order.customer.address}`);
-    if (order.deliveryZone) lines.push(`Район: ${order.deliveryZone}`);
+    if (order.customer.address) lines.push(`Адрес: ${escapeHtml(order.customer.address)}`);
+    if (order.deliveryZone) lines.push(`Район: ${escapeHtml(order.deliveryZone)}`);
     if (order.location?.lat && order.location?.lng) {
       lines.push(`Карта: https://www.google.com/maps?q=${order.location.lat},${order.location.lng}`);
     }
   }
   if (order.deliveryDate) {
-    lines.push(`${order.fulfillmentMethod === "pickup" ? "Время самовывоза" : "Доставка"}: ${order.deliveryDate}${order.deliveryTime ? `, ${order.deliveryTime}` : ""}`);
+    const when = `${order.deliveryDate}${order.deliveryTime ? `, ${order.deliveryTime}` : ""}`;
+    lines.push(`${order.fulfillmentMethod === "pickup" ? "Время самовывоза" : "Доставка"}: ${escapeHtml(when)}`);
   }
-  lines.push(`Оплата: ${PAYMENT_METHOD_LABELS[order.paymentMethod] || order.paymentMethod}`);
-  if (order.needsProcurement) lines.push("", `⚠️ ${order.procurementNote}`);
+  lines.push(`Оплата: ${PAYMENT_METHOD_LABELS[order.paymentMethod] || escapeHtml(order.paymentMethod)}`);
+  if (order.needsProcurement) lines.push("", `⚠️ ${escapeHtml(order.procurementNote)}`);
   lines.push("", itemsText, "");
   lines.push(`Сумма заказа: ${order.subtotal.toLocaleString("ru-RU")} сум`);
   if (order.pointsRedeemed > 0) lines.push(`Списано Пионов: ${order.pointsRedeemed.toLocaleString("ru-RU")}`);
   lines.push(`К оплате: ${order.totalAmount.toLocaleString("ru-RU")} сум`);
-  if (order.customer.comment) lines.push("", `Комментарий: ${order.customer.comment}`);
+  if (order.customer.comment) lines.push("", `Комментарий: ${escapeHtml(order.customer.comment)}`);
   return lines.join("\n");
 }
 
@@ -255,10 +262,12 @@ export const createOrder = asyncHandler(async (req, res) => {
   order.stockDeducted = true;
   await order.save();
 
+  const alertText = buildOrderAlertText(order);
   const adminChatId = process.env.ADMIN_TELEGRAM_CHAT_ID;
   if (adminChatId) {
-    sendTelegramMessage(adminChatId, buildOrderAlertText(order), { parseMode: "HTML" });
+    sendTelegramMessage(adminChatId, alertText, { parseMode: "HTML" });
   }
+  notifyManagersNewOrder(order, alertText);
 
   res.status(201).json(order);
 });
@@ -414,7 +423,7 @@ export const getOrders = asyncHandler(async (req, res) => {
   const filter = {};
   if (status) filter.status = status;
   else if (excludeCancelled === "true") filter.status = { $ne: "cancelled" };
-  if (branch) filter.branch = branch;
+  if (branch) filter.branch = req.query.includeUnassigned === "true" ? { $in: [branch, null] } : branch;
   if (source) filter.source = source;
   if (req.query.from || req.query.to) {
     const { from, to } = parseRange(req.query);

@@ -45,6 +45,9 @@ import instagramRoutes from "./routes/instagram.routes.js";
 // bot/token from utils/telegramBot.js's customer-facing one) — no routes,
 // no exports anything else needs.
 import "./utils/adminTelegramBot.js";
+// Starts @donpionmanagerbot's long-poll loop too — explicit here even though
+// the lead/order controllers also import its notify helpers.
+import "./utils/managerTelegramBot.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();

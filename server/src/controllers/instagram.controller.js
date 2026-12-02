@@ -2,6 +2,8 @@ import crypto from "crypto";
 import asyncHandler from "express-async-handler";
 import Lead from "../models/Lead.js";
 import { sendTelegramMessage } from "../utils/telegramBot.js";
+import { notifyManagersNewLead } from "../utils/managerTelegramBot.js";
+import { escapeHtml } from "../utils/escapeHtml.js";
 
 // GET /api/instagram/webhook — Meta's one-time handshake when the webhook
 // URL is registered in the Meta app dashboard. Stable Messenger-platform
@@ -80,10 +82,12 @@ async function handleMessagingEvent(event) {
 
   const adminChatId = process.env.ADMIN_TELEGRAM_CHAT_ID;
   if (adminChatId) {
-    sendTelegramMessage(adminChatId, `📩 <b>Новое сообщение в Instagram</b>\n\n${text}`, { parseMode: "HTML" });
+    sendTelegramMessage(adminChatId, `📩 <b>Новое сообщение в Instagram</b>\n\n${escapeHtml(text)}`, { parseMode: "HTML" });
   }
 
   await enrichInstagramUsername(lead);
+  // After enrichment, so managers see who wrote, not just a bare IGSID.
+  notifyManagersNewLead(lead);
 }
 
 async function processEntries(body) {

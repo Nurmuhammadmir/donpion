@@ -118,3 +118,16 @@ export function getManagerLeads(params: { status?: string; channel?: string } = 
 export function updateManagerLeadStatus(id: string, status: LeadStatus) {
   return api<Lead>(`/manager/leads/${id}`, { method: "PATCH", body: JSON.stringify({ status }) });
 }
+
+// One-time t.me deep link (15 min) for linking Telegram from a normal browser.
+export function createTelegramLink() {
+  return api<{ url: string }>("/manager/telegram/link", { method: "POST" });
+}
+
+// Inside the bot's Mini App: Telegram's signed initData links this chat directly.
+export function linkTelegramWebApp(initData: string) {
+  return api<{ telegramChatCount: number }>("/manager/telegram/webapp", {
+    method: "POST",
+    body: JSON.stringify({ initData }),
+  });
+}

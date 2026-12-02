@@ -5,6 +5,7 @@ import { getOverview } from "../controllers/warehouse.controller.js";
 import { getProductsAdmin } from "../controllers/products.controller.js";
 import { getOrders, createPosOrder } from "../controllers/orders.controller.js";
 import { getLeads, updateLeadStatus } from "../controllers/leads.controller.js";
+import { createTelegramLink, linkTelegramWebApp } from "../controllers/managerTelegram.controller.js";
 
 // Every route here reuses an EXISTING admin controller unchanged — none of
 // them read req.admin (confirmed directly against the current source), so
@@ -31,6 +32,9 @@ router.get(
   "/orders",
   (req, res, next) => {
     req.query.branch = String(req.manager.branch);
+    // Online delivery orders carry no branch (see Order.branch) — without
+    // this a manager would never see them at all.
+    req.query.includeUnassigned = "true";
     next();
   },
   getOrders
@@ -47,5 +51,8 @@ router.post(
 
 router.get("/leads", getLeads);
 router.patch("/leads/:id", updateLeadStatus);
+
+router.post("/telegram/link", createTelegramLink);
+router.post("/telegram/webapp", linkTelegramWebApp);
 
 export default router;

@@ -1,6 +1,8 @@
 import asyncHandler from "express-async-handler";
 import Lead from "../models/Lead.js";
 import { sendTelegramMessage } from "../utils/telegramBot.js";
+import { notifyManagersNewLead } from "../utils/managerTelegramBot.js";
+import { escapeHtml } from "../utils/escapeHtml.js";
 
 // POST /api/leads  (public, no login — site's general "Задать вопрос" form)
 export const createSiteLead = asyncHandler(async (req, res) => {
@@ -22,10 +24,11 @@ export const createSiteLead = asyncHandler(async (req, res) => {
 
   const adminChatId = process.env.ADMIN_TELEGRAM_CHAT_ID;
   if (adminChatId) {
-    const lines = [`💬 <b>Заявка с сайта</b>`, "", `Имя: ${lead.name}`, `Телефон: ${lead.phone}`];
-    if (lead.message) lines.push("", lead.message);
+    const lines = [`💬 <b>Заявка с сайта</b>`, "", `Имя: ${escapeHtml(lead.name)}`, `Телефон: ${escapeHtml(lead.phone)}`];
+    if (lead.message) lines.push("", escapeHtml(lead.message));
     sendTelegramMessage(adminChatId, lines.join("\n"), { parseMode: "HTML" });
   }
+  notifyManagersNewLead(lead);
 
   res.status(201).json({ message: "Заявка отправлена" });
 });

@@ -14,6 +14,25 @@ const managerSchema = new mongoose.Schema(
     // never a head-office account; exactly one branch, always.
     branch: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", required: true },
     isActive: { type: Boolean, default: true },
+    // Private chats with @donpionmanagerbot that get new-lead/new-order
+    // alerts (utils/managerTelegramBot.js). A list, not one id: a shared
+    // branch account is often used by several people, each on their own
+    // phone. A chat belongs to at most one Manager at a time.
+    telegramChats: {
+      type: [
+        {
+          chatId: { type: String, required: true },
+          username: { type: String, default: "" },
+          linkedAt: { type: Date, default: Date.now },
+        },
+      ],
+      default: [],
+      _id: false,
+    },
+    // One-time t.me/<bot>?start=<token> deep link for linking from a normal
+    // browser (inside the bot's Mini App, initData is used instead).
+    telegramLinkToken: { type: String, default: null },
+    telegramLinkTokenExpires: { type: Date, default: null },
   },
   { timestamps: true }
 );

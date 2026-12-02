@@ -3,6 +3,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import { Inbox, LogOut, ShoppingCart, Warehouse } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { getBranches } from "@/lib/api";
+import { TelegramHeaderChip, TelegramSidebarItem } from "@/components/TelegramConnect";
 
 // Only 3 sections — no BranchSwitcher/GlobalSearch/BranchProvider like
 // admin/'s AdminLayout: a manager has exactly one branch (server-forced,
@@ -53,6 +54,7 @@ export default function ManagerLayout() {
         </nav>
 
         <div className="border-t border-hairline pt-3">
+          <TelegramSidebarItem />
           <button
             type="button"
             onClick={logout}
@@ -70,7 +72,10 @@ export default function ManagerLayout() {
           <span className="font-display text-lg font-semibold text-ink">
             DonPion<span className="ml-1 text-xs font-normal text-graphite">Менеджер</span>
           </span>
-          <span className="text-xs text-graphite">{branchName ?? "—"}</span>
+          <div className="flex items-center gap-2">
+            <TelegramHeaderChip />
+            <span className="text-xs text-graphite">{branchName ?? "—"}</span>
+          </div>
         </header>
 
         <main className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4 mobile-nav-spacer md:p-8 md:pb-8">

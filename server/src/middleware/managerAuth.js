@@ -14,7 +14,7 @@ export const protectManager = asyncHandler(async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const manager = await Manager.findById(decoded.id).select("-passwordHash");
+    const manager = await Manager.findById(decoded.id).select("-passwordHash -telegramLinkToken -telegramLinkTokenExpires");
     if (!manager) {
       res.status(401);
       throw new Error("Not authorized, manager not found");
