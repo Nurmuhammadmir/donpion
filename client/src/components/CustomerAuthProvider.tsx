@@ -4,11 +4,21 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4100/api";
 
+export interface ImportantDate {
+  occasion: string;
+  date: string; // "MM-DD", no year — recurs every year
+  recipient: string;
+}
+
 interface Customer {
   id: string;
   name: string;
   phone: string;
   pointsBalance: number;
+  // Already in the /me response (the server returns the full Customer
+  // document) — just wasn't modeled here yet since nothing on the client
+  // read it before now.
+  importantDates?: ImportantDate[];
 }
 
 interface CustomerAuthContextValue {

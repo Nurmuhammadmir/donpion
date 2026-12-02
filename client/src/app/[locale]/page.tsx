@@ -3,6 +3,7 @@ import { getCharacters, getOccasions, getProducts, getSiteSettings } from "@/lib
 import BouquetQuiz from "@/components/BouquetQuiz";
 import ProductShelf from "@/components/ProductShelf";
 import Reveal from "@/components/Reveal";
+import UpcomingDateBanner from "@/components/UpcomingDateBanner";
 import { resolveImageUrl } from "@/lib/images";
 
 export const revalidate = 600;
@@ -43,6 +44,8 @@ export default async function HomePage({ params: { locale } }: PageProps) {
 
   return (
     <>
+      <UpcomingDateBanner />
+
       {/* Hero — one frame, one line of type, one action. No carousel.
           Mobile and tablet get their own square crop (set in the admin
           panel) rather than an awkwardly center-cropped desktop photo —
