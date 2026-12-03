@@ -40,7 +40,11 @@ export default function Login() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="input"
-            placeholder="manager@donpion.uz"
+            placeholder="manager1"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            autoComplete="username"
           />
         </label>
         <label className="mb-6 block">

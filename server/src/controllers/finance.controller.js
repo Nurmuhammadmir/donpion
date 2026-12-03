@@ -42,7 +42,8 @@ export const getFinanceSummary = asyncHandler(async (req, res) => {
     ]),
     Product.aggregate([
       { $match: { deletedAt: null } },
-      { $group: { _id: null, value: { $sum: { $multiply: ["$stock", "$costPrice"] } } } },
+      // Oversold (negative) stock is a deficit, not negative shelf value.
+      { $group: { _id: null, value: { $sum: { $multiply: [{ $max: [0, "$stock"] }, "$costPrice"] } } } },
     ]),
   ]);
 

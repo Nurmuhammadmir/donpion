@@ -5,9 +5,11 @@ import Manager from "../models/Manager.js";
 
 dotenv.config();
 
-// One-off operational script — there is no admin-side UI to create a
-// Manager account (out of the manager app's stated 3-function scope, see
-// the plan). Usage: node src/scripts/createManager.js "Имя" email пароль branchId
+// CLI fallback for bootstrapping — day to day, managers are added by an
+// admin on the «Менеджеры» page (admin/src/pages/Managers.tsx,
+// /api/admin/managers). The "email" argument is the login and may be any
+// login, e.g. "manager1".
+// Usage: node src/scripts/createManager.js "Имя" login пароль branchId
 async function run() {
   const [name, email, password, branchId] = process.argv.slice(2);
 

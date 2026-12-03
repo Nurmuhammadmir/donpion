@@ -537,3 +537,40 @@ export interface MarginReport {
   byProduct: (MarginBucket & { name: string })[];
   byBranch: (MarginBucket & { name: string })[];
 }
+
+// Менеджеры — аккаунты manager.donpion.uz (server/src/controllers/
+// managersAdmin.controller.js). login is what the manager types to sign in.
+export interface ManagerAccount {
+  id: string;
+  name: string;
+  login: string;
+  branch: { id: string; name: string } | null;
+  isActive: boolean;
+  telegramChatCount: number;
+  createdAt: string;
+  // Last 30 days: leads taken with «Беру», and how fast on average.
+  leadsTaken: number;
+  avgClaimMs: number | null;
+}
+
+// Telegram магазина — Telegram Business accounts connected to the managers'
+// bot (server/src/controllers/telegramBusinessAdmin.controller.js).
+export interface TelegramBusinessAccount {
+  id: string;
+  name: string;
+  username: string;
+  status: "pending" | "approved" | "rejected";
+  // false = the bot was removed/paused in Telegram's own settings.
+  isEnabled: boolean;
+  canReply: boolean;
+  canRead: boolean;
+  decidedBy: string;
+  decidedAt: string | null;
+  createdAt: string;
+  chats: number;
+}
+
+export interface TelegramBusinessSetup {
+  bot: { username: string; canConnectToBusiness: boolean } | null;
+  connections: TelegramBusinessAccount[];
+}

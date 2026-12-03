@@ -42,7 +42,8 @@ export const getOverview = asyncHandler(async (req, res) => {
     .select("name slug category stock isActive images costPrice")
     .sort({ stock: 1, name: 1 });
 
-  const totalValue = products.reduce((sum, p) => sum + p.stock * (p.costPrice || 0), 0);
+  // An oversold (negative) count is a deficit, not negative money on the shelf.
+  const totalValue = products.reduce((sum, p) => sum + Math.max(0, p.stock) * (p.costPrice || 0), 0);
 
   res.json({
     threshold,
@@ -210,8 +211,11 @@ export const createBatch = asyncHandler(async (req, res) => {
     const existingQty = item.flower.stock;
     const existingCost = item.flower.costPrice || 0;
     const newQty = existingQty + item.quantity;
-    const newCostPrice =
-      newQty > 0 ? (existingQty * existingCost + item.quantity * landedUnitCostUZS) / newQty : landedUnitCostUZS;
+    // Only stock actually on the shelf is averaged in. An oversold
+    // (negative) count was already sold at the old cost, so blending it in
+    // would inflate the new cost: −15 + 20 @ 12 000 came out at 18 000/шт.
+    const valuedQty = Math.max(0, existingQty);
+    const newCostPrice = (valuedQty * existingCost + item.quantity * landedUnitCostUZS) / (valuedQty + item.quantity);
 
     item.flower.stock = newQty;
     item.flower.costPrice = newCostPrice;
@@ -266,6 +270,15 @@ export const createReceipt = asyncHandler(async (req, res) => {
   res.status(201).json({ product, entry });
 });
 
+// Corrections and write-offs keep their rule of never pushing a count below
+// zero (a physical recount can't be negative). But since a sale may now
+// oversell into the negative, they must never *raise* an already-negative
+// count either — writing off 1 from −2 used to "fix" it straight to 0.
+function stockAfterCorrection(current, delta) {
+  if (delta >= 0) return current + delta;
+  return Math.min(current, Math.max(0, current + delta));
+}
+
 // POST /api/warehouse/adjustments  (admin) — manual correction after a
 // recount, breakage, loss, etc. Quantity is signed; a note is required
 // (unlike a receipt) since a correction always needs a reason on record.
@@ -292,7 +305,7 @@ export const createAdjustment = asyncHandler(async (req, res) => {
     res.status(400);
     throw new Error("У букета нет собственного остатка — корректировка делается на цветы в «Партиях»");
   }
-  product.stock = Math.max(0, product.stock + qty);
+  product.stock = stockAfterCorrection(product.stock, qty);
   await product.save();
 
   const entry = await StockEntry.create({ product: productId, quantity: qty, reason: "adjustment", note: note.trim() });
@@ -336,7 +349,7 @@ export const createWriteoff = asyncHandler(async (req, res) => {
       res.status(404);
       throw new Error("Цветок не найден");
     }
-    flower.stock = Math.max(0, flower.stock - qty);
+    flower.stock = stockAfterCorrection(flower.stock, -qty);
     await flower.save();
     const entry = await StockEntry.create({ ...entryBase, flower: flower._id, unitCost: flower.costPrice });
     await recomputeBouquetsUsingFlower(flower._id);
@@ -353,7 +366,7 @@ export const createWriteoff = asyncHandler(async (req, res) => {
       res.status(400);
       throw new Error("У букета нет собственного остатка — списание делается на цветы в «Партиях»");
     }
-    product.stock = Math.max(0, product.stock - qty);
+    product.stock = stockAfterCorrection(product.stock, -qty);
     await product.save();
     const entry = await StockEntry.create({ ...entryBase, product: product._id, unitCost: product.costPrice });
     return res.status(201).json({ product, entry });

@@ -41,6 +41,10 @@ export default function Sell() {
 
   const total = cart.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
   const totalItems = cart.reduce((sum, line) => sum + line.quantity, 0);
+  // Selling more than is in stock is allowed on purpose (the bouquet is
+  // already in the customer's hands) — the server lets the balance go
+  // negative. The hints just make sure nobody is surprised by it.
+  const oversold = cart.some((line) => line.quantity > line.product.stock);
 
   const addToCart = (product: Product) => {
     setCart((prev) => {
@@ -132,7 +136,7 @@ export default function Sell() {
               <span className="flex-1 overflow-hidden">
                 <span className="block truncate text-sm font-medium text-ink">{p.name}</span>
                 <span className="block text-xs text-graphite">
-                  {formatUZS(p.price)} · остаток {p.stock}
+                  {formatUZS(p.price)} · <StockLabel stock={p.stock} />
                 </span>
               </span>
               <Plus className="h-4 w-4 flex-none text-hermes-600" />
@@ -159,6 +163,11 @@ export default function Sell() {
                 <span className="flex-1 overflow-hidden">
                   <span className="block truncate text-sm font-medium text-ink">{line.product.name}</span>
                   <span className="block text-xs text-graphite">{formatUZS(line.product.price)}</span>
+                  {line.quantity > line.product.stock && (
+                    <span className="block text-xs text-amber-700">
+                      {line.product.stock > 0 ? `на складе ${line.product.stock} — уйдёт в минус` : "нет на складе — уйдёт в минус"}
+                    </span>
+                  )}
                 </span>
                 <div className="flex flex-none items-center gap-1.5">
                   <button
@@ -223,6 +232,12 @@ export default function Sell() {
 
       {error && <p className="mt-4 text-sm text-hermes-600">{error}</p>}
 
+      {oversold && (
+        <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Части товаров нет на складе — продажа всё равно пройдёт, а остаток уйдёт в минус.
+        </p>
+      )}
+
       <div className="mt-6 flex items-center justify-between rounded-xl border border-hairline bg-paper p-4">
         <span className="text-sm text-graphite">Итого</span>
         <span className="font-display text-xl font-semibold text-ink">{formatUZS(total)}</span>
@@ -237,6 +252,12 @@ export default function Sell() {
       </button>
     </div>
   );
+}
+
+function StockLabel({ stock }: { stock: number }) {
+  if (stock > 0) return <>остаток {stock}</>;
+  if (stock === 0) return <span className="text-amber-700">нет в наличии</span>;
+  return <span className="text-hermes-600">в минусе: {stock}</span>;
 }
 
 function SaleConfirmation({ order, onNewSale }: { order: Order; onNewSale: () => void }) {

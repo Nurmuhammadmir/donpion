@@ -1,22 +1,34 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
-import { Inbox, LogOut, ShoppingCart, Warehouse } from "lucide-react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Inbox, LogOut, MessageCircle, ShoppingCart, Warehouse } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import { getBranches } from "@/lib/api";
+import { getBranches, getChatsSummary } from "@/lib/api";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import { TelegramHeaderChip, TelegramSidebarItem } from "@/components/TelegramConnect";
+import type { ChatSummary } from "@/lib/types";
 
-// Only 3 sections — no BranchSwitcher/GlobalSearch/BranchProvider like
-// admin/'s AdminLayout: a manager has exactly one branch (server-forced,
-// never a UI choice) and nothing here to search across.
-const NAV = [
-  { to: "/", label: "Лиды", icon: Inbox, end: true },
+// A handful of sections — no BranchSwitcher/GlobalSearch/BranchProvider
+// like admin/'s AdminLayout: a manager has exactly one branch (server-
+// forced, never a UI choice) and nothing here to search across.
+const LEADS = { to: "/", label: "Лиды", icon: Inbox, end: true };
+// Only once the shop's Telegram is connected — until then there's
+// nothing a manager could do there.
+const CHATS = { to: "/chats", label: "Чаты", icon: MessageCircle, end: false };
+const REST = [
   { to: "/stock", label: "Склад", icon: Warehouse, end: false },
   { to: "/sell", label: "Продажа", icon: ShoppingCart, end: false },
-] as const;
+];
+const SUMMARY_REFRESH_MS = 30_000;
 
 export default function ManagerLayout() {
   const { manager, logout } = useAuth();
+  const location = useLocation();
   const [branchName, setBranchName] = useState<string | null>(null);
+  // Logging out of a shared branch phone means someone retyping the
+  // password, so it always asks first — and on phones it lives in the
+  // header, not in the bottom tab bar right next to the thumb.
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [chats, setChats] = useState<ChatSummary | null>(null);
 
   useEffect(() => {
     if (!manager) return;
@@ -24,6 +36,24 @@ export default function ManagerLayout() {
       .then((branches) => setBranchName(branches.find((b) => b._id === manager.branch)?.name ?? null))
       .catch(() => setBranchName(null));
   }, [manager]);
+
+  // The Чаты badge: customers waiting in a free chat or one of mine.
+  // Re-checked on every page change too, so answering clears it quickly.
+  useEffect(() => {
+    const load = () => {
+      if (document.visibilityState === "visible") getChatsSummary().then(setChats).catch(() => {});
+    };
+    load();
+    const timer = setInterval(load, SUMMARY_REFRESH_MS);
+    document.addEventListener("visibilitychange", load);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", load);
+    };
+  }, [location.pathname]);
+
+  const chatsBadge = chats ? chats.free + chats.mineWaiting : 0;
+  const NAV = [LEADS, ...(chats?.connected || location.pathname.startsWith("/chats") ? [CHATS] : []), ...REST];
 
   return (
     <div className="flex h-screen overflow-hidden bg-canvas">
@@ -48,7 +78,12 @@ export default function ManagerLayout() {
               }
             >
               <item.icon className="h-[18px] w-[18px] flex-none" />
-              {item.label}
+              <span className="flex-1">{item.label}</span>
+              {item.to === CHATS.to && chatsBadge > 0 && (
+                <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-hermes-500 px-1.5 text-[11px] font-semibold text-white">
+                  {chatsBadge}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>
@@ -57,7 +92,7 @@ export default function ManagerLayout() {
           <TelegramSidebarItem />
           <button
             type="button"
-            onClick={logout}
+            onClick={() => setConfirmLogout(true)}
             className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-graphite transition-colors hover:bg-hermes-50 hover:text-ink"
           >
             <LogOut className="h-[18px] w-[18px] flex-none" />
@@ -75,6 +110,15 @@ export default function ManagerLayout() {
           <div className="flex items-center gap-2">
             <TelegramHeaderChip />
             <span className="text-xs text-graphite">{branchName ?? "—"}</span>
+            <button
+              type="button"
+              onClick={() => setConfirmLogout(true)}
+              aria-label="Выйти"
+              title="Выйти"
+              className="-mr-2 flex h-9 w-9 items-center justify-center rounded-full text-graphite transition-colors hover:bg-hermes-50 hover:text-ink"
+            >
+              <LogOut className="h-[18px] w-[18px]" />
+            </button>
           </div>
         </header>
 
@@ -95,20 +139,38 @@ export default function ManagerLayout() {
                 }`
               }
             >
-              <item.icon className="h-5 w-5" />
+              <span className="relative">
+                <item.icon className="h-5 w-5" />
+                {item.to === CHATS.to && chatsBadge > 0 && (
+                  <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-hermes-500 px-1 text-[10px] font-semibold leading-none text-white">
+                    {chatsBadge}
+                  </span>
+                )}
+              </span>
               {item.label}
             </NavLink>
           ))}
-          <button
-            type="button"
-            onClick={logout}
-            className="flex flex-1 flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium text-graphite"
-          >
-            <LogOut className="h-5 w-5" />
-            Выйти
-          </button>
         </nav>
       </div>
+
+      {confirmLogout && (
+        <ConfirmDialog
+          title="Выйти из панели?"
+          message={
+            <>
+              Чтобы вернуться, понадобится снова ввести логин и пароль.
+              {manager?.telegramChatCount ? " Уведомления в Telegram продолжат приходить." : ""}
+            </>
+          }
+          confirmLabel="Выйти"
+          cancelLabel="Остаться"
+          onConfirm={() => {
+            setConfirmLogout(false);
+            logout();
+          }}
+          onCancel={() => setConfirmLogout(false)}
+        />
+      )}
     </div>
   );
 }

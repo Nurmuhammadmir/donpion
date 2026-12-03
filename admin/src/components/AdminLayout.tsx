@@ -1,5 +1,5 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { CalendarClock, ClipboardList, Flower2, LayoutDashboard, Settings, Users, Wallet, Warehouse } from "lucide-react";
+import { CalendarClock, ClipboardList, Flower2, LayoutDashboard, Settings, UserCog, Users, Wallet, Warehouse } from "lucide-react";
 import BranchSwitcher from "@/components/BranchSwitcher";
 import GlobalSearch from "@/components/GlobalSearch";
 import { BranchProvider } from "@/context/BranchContext";
@@ -62,6 +62,19 @@ export default function AdminLayout() {
           </nav>
 
           <div className="border-t border-hairline pt-3">
+            {/* Staff accounts + the shop's Telegram — set up once, so it
+                lives down here with settings, not among the daily seven. */}
+            <NavLink
+              to="/managers"
+              className={({ isActive }) =>
+                `flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition-colors ${
+                  isActive ? "bg-canvas text-ink" : "text-graphite hover:bg-hermes-50 hover:text-ink"
+                }`
+              }
+            >
+              <UserCog className="h-[18px] w-[18px] flex-none" />
+              Менеджеры
+            </NavLink>
             <NavLink
               to="/settings"
               className={({ isActive }) =>

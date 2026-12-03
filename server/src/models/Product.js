@@ -89,7 +89,11 @@ const productSchema = new mongoose.Schema(
       _id: false,
     },
 
-    stock: { type: Number, required: true, default: 0, min: 0 },
+    // No `min: 0`: an addon sold past its count goes negative (createPosOrder
+    // / createOrder never block on stock), and with a minimum every later
+    // product.save() — an edit, a price confirm, a soft delete — would fail
+    // validation on a number nobody typed.
+    stock: { type: Number, required: true, default: 0 },
     // Себестоимость — weighted-average import cost per unit, always in UZS
     // regardless of what currency a given purchase batch was priced in.
     // Recalculated on every warehouse receipt (see PurchaseBatch); read by

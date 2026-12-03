@@ -19,6 +19,7 @@ const Orders = lazy(() => import("@/pages/Orders"));
 const Finance = lazy(() => import("@/pages/Finance"));
 const Warehouse = lazy(() => import("@/pages/Warehouse"));
 const Branches = lazy(() => import("@/pages/Branches"));
+const Managers = lazy(() => import("@/pages/Managers"));
 const Settings = lazy(() => import("@/pages/Settings"));
 const Customers = lazy(() => import("@/pages/Customers"));
 const CustomerDetail = lazy(() => import("@/pages/CustomerDetail"));
@@ -165,6 +166,14 @@ export default function App() {
           element={
             <Suspense fallback={<RouteFallback />}>
               <Branches />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/managers"
+          element={
+            <Suspense fallback={<RouteFallback />}>
+              <Managers />
             </Suspense>
           }
         />

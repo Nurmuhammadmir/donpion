@@ -1,3 +1,5 @@
+import type { ManagerAccount, TelegramBusinessAccount, TelegramBusinessSetup } from "./types";
+
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:4100/api";
 const TOKEN_KEY = "flower-shop-admin-token";
 
@@ -310,6 +312,39 @@ export async function uploadProductImages(files: File[], nameHint: string): Prom
 
   const data = (await res.json()) as { urls: string[] };
   return data.urls;
+}
+
+// Менеджеры — who can log into manager.donpion.uz, and for which branch.
+// A branch-pinned admin only ever sees/creates its own branch's managers
+// (the server forces it).
+export function getManagerAccounts() {
+  return api<ManagerAccount[]>("/admin/managers");
+}
+
+export function createManagerAccount(payload: { name: string; login: string; password: string; branch?: string }) {
+  return api<ManagerAccount>("/admin/managers", { method: "POST", body: JSON.stringify(payload) });
+}
+
+// A new password also signs the manager out everywhere and unlinks their
+// Telegram; isActive:false hands their leads and chats back to everyone.
+export function updateManagerAccount(
+  id: string,
+  payload: Partial<{ name: string; login: string; password: string; branch: string; isActive: boolean }>
+) {
+  return api<ManagerAccount>(`/admin/managers/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+}
+
+export function deleteManagerAccount(id: string) {
+  return api<{ message: string }>(`/admin/managers/${id}`, { method: "DELETE" });
+}
+
+// Telegram магазина (head office only — 403 for a branch-pinned admin).
+export function getTelegramBusiness() {
+  return api<TelegramBusinessSetup>("/admin/telegram-business");
+}
+
+export function decideTelegramBusiness(id: string, decision: "approve" | "reject") {
+  return api<TelegramBusinessAccount>(`/admin/telegram-business/${id}/${decision}`, { method: "POST" });
 }
 
 // Bouquet pricing formula (ТЗ 1.2) — the global defaults (admin-only,

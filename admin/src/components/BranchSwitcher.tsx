@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Building2, Check, ChevronsUpDown, LogOut, Settings } from "lucide-react";
+import { Building2, Check, ChevronsUpDown, LogOut, Settings, UserCog } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useBranch } from "@/context/BranchContext";
 
@@ -140,6 +140,16 @@ export default function BranchSwitcher({ variant = "sidebar" }: { variant?: "sid
             )}
 
             <div className="border-t border-hairline py-1">
+              {/* The only way to Менеджеры on a phone — the bottom bar holds
+                  just the seven daily sections. */}
+              <button
+                type="button"
+                onClick={() => go("/managers")}
+                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-sm text-graphite hover:bg-canvas hover:text-ink"
+              >
+                <UserCog className="h-4 w-4 flex-none" />
+                Менеджеры и Telegram
+              </button>
               {isCEO && (
                 <button
                   type="button"

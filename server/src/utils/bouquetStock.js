@@ -74,7 +74,10 @@ export async function deductFlowersForSale(product, quantity, { order, branch } 
     const flower = flowerById.get(String(line.flower));
     if (!flower) continue;
     const delta = line.quantity * quantity;
-    flower.stock = Math.max(0, flower.stock - delta);
+    // No clamp at 0: the sale already happened, so selling more than the
+    // count says leaves a negative balance the warehouse can see — clamping
+    // used to erase the deficit and overstate stock after the next batch.
+    flower.stock -= delta;
     await flower.save();
     await StockEntry.create({
       flower: flower._id,

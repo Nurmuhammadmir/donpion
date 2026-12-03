@@ -8,8 +8,14 @@ import bcrypt from "bcryptjs";
 const managerSchema = new mongoose.Schema(
   {
     name: { type: String, required: true },
+    // The login. Named `email` for history only — it's any login the admin
+    // picks ("manager1" as much as "anna@donpion.uz"); nothing checks for an
+    // @, and the admin API/UI call it «Логин».
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     passwordHash: { type: String, required: true },
+    // Set when an admin changes the password: protectManager rejects every
+    // token issued before it, so a reset actually ends old sessions.
+    passwordChangedAt: { type: Date, default: null },
     // Always required — unlike Admin.branch (null = CEO), a manager is
     // never a head-office account; exactly one branch, always.
     branch: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", required: true },

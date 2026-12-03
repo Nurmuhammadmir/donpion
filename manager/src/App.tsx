@@ -3,6 +3,8 @@ import ProtectedRoute from "@/components/ProtectedRoute";
 import ManagerLayout from "@/components/ManagerLayout";
 import Login from "@/pages/Login";
 import Leads from "@/pages/Leads";
+import Chats from "@/pages/Chats";
+import Chat from "@/pages/Chat";
 import Stock from "@/pages/Stock";
 import Sell from "@/pages/Sell";
 
@@ -20,6 +22,8 @@ export default function App() {
         }
       >
         <Route path="/" element={<Leads />} />
+        <Route path="/chats" element={<Chats />} />
+        <Route path="/chats/:id" element={<Chat />} />
         <Route path="/stock" element={<Stock />} />
         <Route path="/sell" element={<Sell />} />
       </Route>

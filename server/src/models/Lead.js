@@ -33,12 +33,30 @@ const leadSchema = new mongoose.Schema(
     // Filled in later, best-effort, via a Graph API lookup — not available
     // from the webhook payload itself.
     instagramUsername: { type: String, default: "" },
+    // new = free for anyone, contacted = someone took it («В работе»),
+    // closed = done.
     status: { type: String, enum: ["new", "contacted", "closed"], default: "new" },
+    // Shared doesn't mean ownerless: whoever taps «Беру» first owns the lead
+    // (panel or Telegram). Only ever set through utils/leadClaims.js's
+    // conditional updates, so two managers racing can't both win.
+    assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: "Manager", default: null },
+    // Snapshot at claim time — still readable after a rename or a deleted
+    // manager, and lets every list show "ведёт X" without a populate.
+    assignedName: { type: String, default: "" },
+    assignedAt: { type: Date, default: null },
+    // Every Telegram alert sent for this lead, so a claim can edit them all
+    // ("Взял(а): Мадина") instead of leaving a dead «Беру» button behind.
+    telegramAlerts: {
+      type: [{ chatId: { type: String, required: true }, messageId: { type: Number, required: true } }],
+      default: [],
+      _id: false,
+    },
   },
   { timestamps: true }
 );
 
 leadSchema.index({ status: 1, createdAt: -1 });
+leadSchema.index({ assignedTo: 1, assignedAt: -1 });
 leadSchema.index({ channel: 1, createdAt: -1 });
 leadSchema.index({ instagramUserId: 1 });
 

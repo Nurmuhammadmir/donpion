@@ -25,6 +25,12 @@ export const protectManager = asyncHandler(async (req, res, next) => {
       res.status(401);
       throw new Error("Account disabled");
     }
+    // An admin's password reset ends every session started before it
+    // (second precision: JWT iat is in whole seconds).
+    if (manager.passwordChangedAt && decoded.iat < Math.floor(manager.passwordChangedAt.getTime() / 1000)) {
+      res.status(401);
+      throw new Error("Password changed, please log in again");
+    }
     req.manager = manager;
     next();
   } catch (err) {

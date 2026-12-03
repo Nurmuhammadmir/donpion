@@ -40,6 +40,8 @@ import adminSearchRoutes from "./routes/adminSearch.routes.js";
 import leadsRoutes from "./routes/leads.routes.js";
 import managerAuthRoutes from "./routes/managerAuth.routes.js";
 import managerRoutes from "./routes/manager.routes.js";
+import managersAdminRoutes from "./routes/managersAdmin.routes.js";
+import telegramBusinessAdminRoutes from "./routes/telegramBusinessAdmin.routes.js";
 import instagramRoutes from "./routes/instagram.routes.js";
 // Side-effect only: starts @donpionadminbot's own long-poll loop (separate
 // bot/token from utils/telegramBot.js's customer-facing one) — no routes,
@@ -114,6 +116,9 @@ app.use("/api/customers", customerRoutes);
 app.use("/api/assistant", assistantRoutes);
 app.use("/api/subscriptions", subscriptionRoutes);
 app.use("/api/corporate-leads", corporateLeadRoutes);
+// Admin manages manager accounts here; managers themselves use /api/manager.
+app.use("/api/admin/managers", managersAdminRoutes);
+app.use("/api/admin/telegram-business", telegramBusinessAdminRoutes);
 app.use("/api/admin", adminSearchRoutes);
 app.use("/api/leads", leadsRoutes);
 // /api/manager/auth must be mounted before /api/manager — that router's

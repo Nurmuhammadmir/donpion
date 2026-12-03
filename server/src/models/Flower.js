@@ -20,7 +20,11 @@ const flowerSchema = new mongoose.Schema(
       enum: ["flower", "greenery", "packaging", "ribbon", "basket"],
       default: "flower",
     },
-    stock: { type: Number, default: 0, min: 0 },
+    // No `min: 0` on purpose: a sale is never blocked by this count (the
+    // flowers are physically on the counter), so an oversell is recorded as
+    // a visible deficit that the next purchase batch pays back — see
+    // deductFlowersForSale in utils/bouquetStock.js.
+    stock: { type: Number, default: 0 },
     // Weighted-average cost per unit, always in UZS — recalculated on every
     // purchase batch, same mechanism Product.costPrice used to use directly.
     costPrice: { type: Number, default: 0, min: 0 },
