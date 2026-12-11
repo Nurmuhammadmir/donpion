@@ -19,6 +19,11 @@ import { applyOrderPayment, reverseOrderPayment } from "../utils/cashBalance.js"
 const MSG = {
   orderNotFound: { ru: "Заказ не найден", uz: "Buyurtma topilmadi", en: "Order not found" },
   orderCancelled: { ru: "Заказ отменён", uz: "Buyurtma bekor qilingan", en: "Order cancelled" },
+  notOnline: {
+    ru: "Этот заказ нельзя оплатить онлайн",
+    uz: "Bu buyurtmani onlayn to'lab bo'lmaydi",
+    en: "This order can't be paid online",
+  },
   alreadyPaid: { ru: "Заказ уже оплачен", uz: "Buyurtma allaqachon to'langan", en: "Order already paid" },
   invalidAmount: { ru: "Неверная сумма", uz: "Noto'g'ri summa", en: "Invalid amount" },
   paymentInProgress: {
@@ -96,7 +101,7 @@ function notifyAdmin(text) {
 function paymentBlocker(order) {
   if (order.paymentStatus === "paid") return MSG.alreadyPaid;
   if (order.status === "cancelled") return MSG.orderCancelled;
-  if (order.paymentMethod !== "online") return MSG.cannotPerform;
+  if (order.paymentMethod !== "online") return MSG.notOnline;
   return null;
 }
 
@@ -111,7 +116,7 @@ async function findPayableOrder(res, params, id) {
   }
   const blocker = paymentBlocker(order);
   if (blocker) {
-    replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, blocker);
+    replyError(res, id, PAYME_ERROR.ACCOUNT_BLOCKED, blocker, PAYME_ACCOUNT_FIELD);
     return null;
   }
   if (somToTiyin(order.totalAmount) !== Number(params?.amount)) {
@@ -119,6 +124,20 @@ async function findPayableOrder(res, params, id) {
     return null;
   }
   return order;
+}
+
+// The order's open (state 1) transaction, if a live one exists. A stale one
+// (past the timeout) is dead anyway, so it's closed out here and ignored.
+async function liveOpenTransaction(order) {
+  const open = await PaymeTransaction.findOne({ order: order._id, state: PAYME_STATE.CREATED });
+  if (!open) return null;
+  if (!isExpired(open)) return open;
+  await cancelExpired(open);
+  return null;
+}
+
+function replyInProgress(res, id) {
+  replyError(res, id, PAYME_ERROR.ACCOUNT_IN_PROGRESS, MSG.paymentInProgress, PAYME_ACCOUNT_FIELD);
 }
 
 const createdResult = (tx) => ({ create_time: tx.createTime, transaction: tx._id.toString(), state: tx.state });
@@ -129,16 +148,15 @@ const findTx = (params) => PaymeTransaction.findOne({ paymeId: String(params?.id
 
 async function checkPerformTransaction(res, params, id) {
   const order = await findPayableOrder(res, params, id);
-  if (order) reply(res, id, { allow: true });
+  if (!order) return;
+  if (await liveOpenTransaction(order)) return replyInProgress(res, id);
+  reply(res, id, { allow: true });
 }
 
 // Payme repeats CreateTransaction verbatim when our first answer never
 // reached it, so a transaction we already hold echoes its original result
 // for as long as it's still open.
 async function replyExisting(res, id, tx) {
-  if (tx.state !== PAYME_STATE.CREATED) {
-    return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.cannotPerform);
-  }
   if (isExpired(tx)) {
     await cancelExpired(tx);
     return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.cannotPerform);
@@ -150,22 +168,22 @@ async function createTransaction(res, params, id) {
   const paymeId = params?.id ? String(params.id) : "";
   if (!paymeId) return replyError(res, id, PAYME_ERROR.INVALID_REQUEST, MSG.invalidRequest);
 
-  // Account/amount first, even for a transaction we already hold — the
+  // A transaction we hold that's no longer open can't be created again.
+  const existing = await PaymeTransaction.findOne({ paymeId });
+  if (existing && existing.state !== PAYME_STATE.CREATED) {
+    return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.cannotPerform);
+  }
+
+  // Account/amount next, even for an open transaction we already hold — the
   // same order Payme's own reference implementation checks in.
   const order = await findPayableOrder(res, params, id);
   if (!order) return;
 
-  const existing = await PaymeTransaction.findOne({ paymeId });
   if (existing) return replyExisting(res, id, existing);
 
-  // One open transaction per order. A stale one (past the timeout) is dead
-  // anyway — close it out and let this one through; a live one means the
-  // order really is mid-payment.
-  const open = await PaymeTransaction.findOne({ order: order._id, state: PAYME_STATE.CREATED });
-  if (open) {
-    if (!isExpired(open)) return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.paymentInProgress);
-    await cancelExpired(open);
-  }
+  // One open transaction per order — a live one means the order really is
+  // mid-payment through another transaction.
+  if (await liveOpenTransaction(order)) return replyInProgress(res, id);
 
   try {
     const tx = await PaymeTransaction.create({
@@ -183,7 +201,7 @@ async function createTransaction(res, params, id) {
     // against a second transaction for the same order.
     const same = await PaymeTransaction.findOne({ paymeId });
     if (same) return replyExisting(res, id, same);
-    replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.paymentInProgress);
+    replyInProgress(res, id);
   }
 }
 

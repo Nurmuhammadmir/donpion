@@ -6,7 +6,13 @@ export const PAYME_ERROR = {
   TRANSACTION_NOT_FOUND: -31003,
   CANNOT_CANCEL_FULFILLED: -31007,
   CANNOT_PERFORM: -31008,
+  // -31050..-31099 is the account-error range; which code inside it means
+  // what is up to the merchant. Payme's sandbox expects this range (not
+  // -31008) for an order that's already paid/cancelled or already has
+  // another open transaction, in both CheckPerform and CreateTransaction.
   ACCOUNT_NOT_FOUND: -31050,
+  ACCOUNT_BLOCKED: -31051,
+  ACCOUNT_IN_PROGRESS: -31052,
   PARSE_ERROR: -32700,
   INVALID_REQUEST: -32600,
   METHOD_NOT_FOUND: -32601,
