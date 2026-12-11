@@ -1,5 +1,20 @@
 import mongoose from "mongoose";
 
+// A receipt the tax office registered, as Payme reports it through
+// SetFiscalData (qrCodeUrl is the receipt's public check link).
+const fiscalReceiptSchema = new mongoose.Schema(
+  {
+    receiptId: String,
+    statusCode: Number,
+    message: String,
+    terminalId: String,
+    fiscalSign: String,
+    qrCodeUrl: String,
+    date: String,
+  },
+  { _id: false }
+);
+
 // One document per Payme transaction. An order can collect several over its
 // life (a declined card gets cancelled, the customer retries with another
 // one), and every Merchant API call after CreateTransaction names the
@@ -18,6 +33,9 @@ const paymeTransactionSchema = new mongoose.Schema(
     performTime: { type: Number, default: 0 },
     cancelTime: { type: Number, default: 0 },
     reason: { type: Number, default: null },
+    // A refund gets its own fiscal receipt, separate from the payment's.
+    performReceipt: { type: fiscalReceiptSchema, default: undefined },
+    cancelReceipt: { type: fiscalReceiptSchema, default: undefined },
   },
   { timestamps: true }
 );

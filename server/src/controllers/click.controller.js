@@ -3,6 +3,7 @@ import Subscription from "../models/Subscription.js";
 import { buildClickSignString, CLICK_ERROR, CLICK_ERROR_NOTE } from "../utils/click.js";
 import { sendTelegramMessage } from "../utils/telegramBot.js";
 import { applyOrderPayment } from "../utils/cashBalance.js";
+import { clickReceiptReady, submitClickReceipt } from "../utils/clickFiscal.js";
 
 // Click calls these two endpoints directly (no session/JWT — the sign_string
 // check below IS the auth) and always expects HTTP 200 with this JSON shape,
@@ -26,6 +27,37 @@ function isMalformed(body, { requirePrepareId }) {
   if (REQUIRED_FIELDS.some((field) => body[field] === undefined || body[field] === null)) return true;
   if (requirePrepareId && (body.merchant_prepare_id === undefined || body.merchant_prepare_id === null)) return true;
   return false;
+}
+
+// Plain text, not HTML: a receipt alert carries Click's own error text,
+// which may hold characters Telegram's HTML mode would reject.
+function notifyAdmin(text) {
+  const adminChatId = process.env.ADMIN_TELEGRAM_CHAT_ID;
+  if (adminChatId) sendTelegramMessage(adminChatId, text);
+}
+
+// Hands a paid order's receipt to Click (utils/clickFiscal.js), once per
+// order: the claim on clickReceipt keeps a retried Complete from issuing a
+// second receipt. Runs after Click already has its answer, and a failure
+// only lands on the order and in the admin chat — the payment stands.
+async function issueClickReceipt(order) {
+  try {
+    if (!clickReceiptReady()) return;
+    const claimed = await Order.findOneAndUpdate(
+      { _id: order._id, "clickReceipt.status": { $exists: false } },
+      { $set: { clickReceipt: { status: "pending", at: new Date() } } }
+    );
+    if (!claimed) return;
+
+    const result = await submitClickReceipt(order, order.clickPaydocId);
+    await Order.updateOne(
+      { _id: order._id },
+      { $set: { clickReceipt: { status: result.ok ? "sent" : "failed", error: result.error, at: new Date() } } }
+    );
+    if (!result.ok) notifyAdmin(`⚠️ Click не принял чек по заказу ${order.orderNumber}: ${result.error}`);
+  } catch (err) {
+    console.error("[click-fiscal] receipt failed:", err);
+  }
 }
 
 // POST /api/payments/click/prepare  (action=0 — Click asking "can this order be paid?")
@@ -114,6 +146,7 @@ export const clickComplete = async (req, res) => {
 
     order.paymentStatus = "paid";
     order.paidAt = new Date();
+    order.clickPaydocId = String(b.click_paydoc_id ?? "");
     await order.save();
 
     // Касса/баланс — guarded the same way as the ALREADY_PAID check above,
@@ -130,14 +163,10 @@ export const clickComplete = async (req, res) => {
       await Subscription.findByIdAndUpdate(order.subscriptionPaymentFor, { paid: true, status: "active" });
     }
 
-    const adminChatId = process.env.ADMIN_TELEGRAM_CHAT_ID;
-    if (adminChatId) {
-      sendTelegramMessage(adminChatId, `💳 Оплата получена по заказу ${order.orderNumber} — ${order.totalAmount.toLocaleString("ru-RU")} сум`, {
-        parseMode: "HTML",
-      });
-    }
+    notifyAdmin(`💳 Оплата получена по заказу ${order.orderNumber} — ${order.totalAmount.toLocaleString("ru-RU")} сум`);
 
     reply(res, base, CLICK_ERROR.SUCCESS);
+    await issueClickReceipt(order);
   } catch (err) {
     console.error("[click] complete failed:", err);
     reply(res, {}, CLICK_ERROR.BAD_REQUEST, "Internal error");

@@ -109,6 +109,19 @@ const orderSchema = new mongoose.Schema(
     // click_trans_id Click assigned this payment at Prepare time — kept for
     // support/reconciliation lookups in the Click merchant cabinet.
     clickTransId: { type: String, default: "" },
+    // click_paydoc_id — Click's payment number (the one in the buyer's SMS).
+    // Click's Merchant API, the fiscal receipt call included, names a
+    // payment by this rather than by click_trans_id.
+    clickPaydocId: { type: String, default: "" },
+    // The fiscal receipt Click issues from our lines (utils/clickFiscal.js):
+    // "pending" while it's being handed over, then "sent", or "failed" with
+    // Click's reason. Absent until a paid Click order gets one. Payme's
+    // receipts live on PaymeTransaction instead.
+    clickReceipt: {
+      status: { type: String, enum: ["pending", "sent", "failed"] },
+      error: { type: String },
+      at: { type: Date },
+    },
     // Payme's per-transaction state lives in its own collection
     // (models/PaymeTransaction.js) — one order can go through several.
     paidAt: { type: Date },

@@ -13,6 +13,9 @@ export const PAYME_ERROR = {
   ACCOUNT_NOT_FOUND: -31050,
   ACCOUNT_BLOCKED: -31051,
   ACCOUNT_IN_PROGRESS: -31052,
+  // SetFiscalData's own two (its doc page): unknown receipt id, bad params.
+  RECEIPT_NOT_FOUND: -32001,
+  INVALID_PARAMS: -32602,
   PARSE_ERROR: -32700,
   INVALID_REQUEST: -32600,
   METHOD_NOT_FOUND: -32601,

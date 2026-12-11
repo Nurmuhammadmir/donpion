@@ -13,6 +13,7 @@ import {
 } from "../utils/payme.js";
 import { sendTelegramMessage } from "../utils/telegramBot.js";
 import { applyOrderPayment, reverseOrderPayment } from "../utils/cashBalance.js";
+import { fiscalSettings, receiptLines } from "../utils/fiscal.js";
 
 // Shown to the buyer on Payme's own page, in whichever of the three
 // languages their app is set to.
@@ -32,6 +33,7 @@ const MSG = {
     en: "A payment for this order is already in progress",
   },
   transactionNotFound: { ru: "Транзакция не найдена", uz: "Tranzaksiya topilmadi", en: "Transaction not found" },
+  receiptNotFound: { ru: "Чек с таким id не найден", uz: "Bunday id bilan chek topilmadi", en: "Receipt not found" },
   cannotPerform: { ru: "Невозможно выполнить операцию", uz: "Amalni bajarib bo'lmaydi", en: "Unable to perform operation" },
   alreadyFulfilled: {
     ru: "Заказ уже выполнен, отмена невозможна",
@@ -146,11 +148,29 @@ const cancelledResult = (tx) => ({ transaction: tx._id.toString(), cancel_time: 
 
 const findTx = (params) => PaymeTransaction.findOne({ paymeId: String(params?.id ?? "") });
 
+// The receipt lines Payme fiscalizes the payment's receipt from (see
+// utils/fiscal.js); prices and discounts in tiyin, like every Payme amount.
+function receiptDetail(order, settings) {
+  return {
+    receipt_type: 0, // sale
+    items: receiptLines(order).map((line) => ({
+      title: line.title,
+      price: line.price,
+      count: line.count,
+      discount: line.discount,
+      code: settings.ikpu,
+      package_code: settings.packageCode,
+      vat_percent: settings.vatPercent,
+    })),
+  };
+}
+
 async function checkPerformTransaction(res, params, id) {
   const order = await findPayableOrder(res, params, id);
   if (!order) return;
   if (await liveOpenTransaction(order)) return replyInProgress(res, id);
-  reply(res, id, { allow: true });
+  const settings = fiscalSettings();
+  reply(res, id, settings ? { allow: true, detail: receiptDetail(order, settings) } : { allow: true });
 }
 
 // Payme repeats CreateTransaction verbatim when our first answer never
@@ -342,6 +362,40 @@ async function getStatement(res, params, id) {
   });
 }
 
+const RECEIPT_FIELD = { PERFORM: "performReceipt", CANCEL: "cancelReceipt" };
+
+// Payme reports each fiscal receipt the tax office registered — the
+// payment's, and a refund's separately — so the transaction keeps the
+// receipt's check link for support and for showing the buyer.
+async function setFiscalData(res, params, id) {
+  const field = RECEIPT_FIELD[params?.type];
+  const data = params?.fiscal_data;
+  if (!params?.id) return replyError(res, id, PAYME_ERROR.INVALID_PARAMS, "Invalid params: id", "id");
+  if (!field) return replyError(res, id, PAYME_ERROR.INVALID_PARAMS, "Invalid params: type", "type");
+  if (!data || typeof data !== "object") {
+    return replyError(res, id, PAYME_ERROR.INVALID_PARAMS, "Invalid params: fiscal_data", "fiscal_data");
+  }
+
+  const tx = await PaymeTransaction.findOneAndUpdate(
+    { paymeId: String(params.id) },
+    {
+      $set: {
+        [field]: {
+          receiptId: data.receipt_id,
+          statusCode: data.status_code,
+          message: data.message,
+          terminalId: data.terminal_id,
+          fiscalSign: data.fiscal_sign,
+          qrCodeUrl: data.qr_code_url,
+          date: data.date,
+        },
+      },
+    }
+  );
+  if (!tx) return replyError(res, id, PAYME_ERROR.RECEIPT_NOT_FOUND, MSG.receiptNotFound);
+  reply(res, id, { success: true });
+}
+
 // POST /api/payments/payme  (single JSON-RPC endpoint, method in the body)
 export const paymeHandler = async (req, res) => {
   const { method, params, id } = req.body || {};
@@ -367,6 +421,8 @@ export const paymeHandler = async (req, res) => {
         return await checkTransaction(res, params, id);
       case "GetStatement":
         return await getStatement(res, params, id);
+      case "SetFiscalData":
+        return await setFiscalData(res, params, id);
       default:
         return replyError(res, id, PAYME_ERROR.METHOD_NOT_FOUND, MSG.methodNotFound, method);
     }
