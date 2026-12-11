@@ -327,7 +327,9 @@ async function getStatement(res, params, id) {
 // POST /api/payments/payme  (single JSON-RPC endpoint, method in the body)
 export const paymeHandler = async (req, res) => {
   const { method, params, id } = req.body || {};
-  console.log("[payme] ←", method, JSON.stringify(params));
+  // ChangePassword carries the cashbox key itself — never write it to the log.
+  const logged = params?.password ? { ...params, password: "***" } : params;
+  console.log("[payme] ←", method, JSON.stringify(logged));
 
   try {
     if (!checkPaymeAuth(req)) {
