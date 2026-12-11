@@ -53,13 +53,13 @@ export async function applyOrderPayment(order) {
   }
 }
 
-export async function reverseOrderPayment(order) {
+export async function reverseOrderPayment(order, note = "Отмена заказа") {
   if (order.paymentMethod === "online") {
-    await moveBucket({ bucket: "bank", amount: -order.totalAmount, reason: "order_payment", order: order._id, note: "Отмена заказа" });
+    await moveBucket({ bucket: "bank", amount: -order.totalAmount, reason: "order_payment", order: order._id, note });
   } else if (order.paymentMethod === "card") {
-    await moveBucket({ bucket: "bank", amount: -order.totalAmount, reason: "order_payment", order: order._id, note: "Отмена заказа" });
+    await moveBucket({ bucket: "bank", amount: -order.totalAmount, reason: "order_payment", order: order._id, note });
   } else if (order.branch) {
-    await moveBucket({ bucket: "cash", branchId: order.branch, amount: -order.totalAmount, reason: "order_payment", order: order._id, note: "Отмена заказа" });
+    await moveBucket({ bucket: "cash", branchId: order.branch, amount: -order.totalAmount, reason: "order_payment", order: order._id, note });
   }
 }
 

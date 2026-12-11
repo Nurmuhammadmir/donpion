@@ -1,8 +1,47 @@
 import Order from "../models/Order.js";
 import Subscription from "../models/Subscription.js";
-import { PAYME_ERROR, PAYME_ACCOUNT_FIELD, paymeMessage, checkPaymeAuth, somToTiyin } from "../utils/payme.js";
+import PaymeTransaction from "../models/PaymeTransaction.js";
+import {
+  PAYME_ERROR,
+  PAYME_ACCOUNT_FIELD,
+  PAYME_STATE,
+  PAYME_TIMEOUT_MS,
+  PAYME_CANCEL_REASON,
+  paymeMessage,
+  checkPaymeAuth,
+  somToTiyin,
+} from "../utils/payme.js";
 import { sendTelegramMessage } from "../utils/telegramBot.js";
-import { applyOrderPayment } from "../utils/cashBalance.js";
+import { applyOrderPayment, reverseOrderPayment } from "../utils/cashBalance.js";
+
+// Shown to the buyer on Payme's own page, in whichever of the three
+// languages their app is set to.
+const MSG = {
+  orderNotFound: { ru: "Заказ не найден", uz: "Buyurtma topilmadi", en: "Order not found" },
+  orderCancelled: { ru: "Заказ отменён", uz: "Buyurtma bekor qilingan", en: "Order cancelled" },
+  alreadyPaid: { ru: "Заказ уже оплачен", uz: "Buyurtma allaqachon to'langan", en: "Order already paid" },
+  invalidAmount: { ru: "Неверная сумма", uz: "Noto'g'ri summa", en: "Invalid amount" },
+  paymentInProgress: {
+    ru: "По этому заказу уже идёт оплата",
+    uz: "Bu buyurtma bo'yicha to'lov allaqachon amalga oshirilmoqda",
+    en: "A payment for this order is already in progress",
+  },
+  transactionNotFound: { ru: "Транзакция не найдена", uz: "Tranzaksiya topilmadi", en: "Transaction not found" },
+  cannotPerform: { ru: "Невозможно выполнить операцию", uz: "Amalni bajarib bo'lmaydi", en: "Unable to perform operation" },
+  alreadyFulfilled: {
+    ru: "Заказ уже выполнен, отмена невозможна",
+    uz: "Buyurtma bajarilgan, bekor qilib bo'lmaydi",
+    en: "Order already fulfilled, cannot cancel",
+  },
+  noPrivilege: {
+    ru: "Недостаточно привилегий для выполнения метода",
+    uz: "Usulni bajarish uchun huquq yetarli emas",
+    en: "Insufficient privilege to perform this method",
+  },
+  invalidRequest: { ru: "Неверный запрос", uz: "Noto'g'ri so'rov", en: "Invalid request" },
+  methodNotFound: { ru: "Метод не найден", uz: "Usul topilmadi", en: "Method not found" },
+  systemError: { ru: "Системная ошибка", uz: "Tizim xatosi", en: "System error" },
+};
 
 // Same reason as click.controller.js's reply() helper: Payme calls this
 // endpoint directly (Basic Auth, not a session) and requires HTTP 200 on
@@ -21,84 +60,166 @@ function replyError(res, id, code, message, data) {
   res.json(payload);
 }
 
-function stateOf(order) {
-  if (order.paymentStatus === "paid") return 2;
-  if (order.paymentStatus === "failed") return order.paymeCancelledAfterPaid ? -2 : -1;
-  return 1;
+function isExpired(tx) {
+  return Date.now() - tx.createTime > PAYME_TIMEOUT_MS;
 }
+
+// Moves a transaction out of `fromState` atomically: only the call that
+// actually makes the change gets the updated doc back (null otherwise), so
+// a Payme retry racing the original can't run the side effects twice.
+function transition(tx, fromState, set) {
+  return PaymeTransaction.findOneAndUpdate({ _id: tx._id, state: fromState }, { $set: set }, { new: true });
+}
+
+// Mirrors click.controller.js: a failed/cancelled charge marks the order
+// "failed" unless something else already paid it. The customer can still
+// pay again, which simply moves the order on to "paid".
+function markOrderFailed(orderId) {
+  return Order.updateOne({ _id: orderId, paymentStatus: { $ne: "paid" } }, { $set: { paymentStatus: "failed" } });
+}
+
+async function cancelExpired(tx) {
+  const cancelled = await transition(tx, PAYME_STATE.CREATED, {
+    state: PAYME_STATE.CANCELLED,
+    cancelTime: Date.now(),
+    reason: PAYME_CANCEL_REASON.TIMEOUT,
+  });
+  if (cancelled) await markOrderFailed(tx.order);
+}
+
+function notifyAdmin(text) {
+  const adminChatId = process.env.ADMIN_TELEGRAM_CHAT_ID;
+  if (adminChatId) sendTelegramMessage(adminChatId, text, { parseMode: "HTML" });
+}
+
+// Why this order can't take a payment right now, or null if it can.
+function paymentBlocker(order) {
+  if (order.paymentStatus === "paid") return MSG.alreadyPaid;
+  if (order.status === "cancelled") return MSG.orderCancelled;
+  if (order.paymentMethod !== "online") return MSG.cannotPerform;
+  return null;
+}
+
+// Shared by CheckPerformTransaction and CreateTransaction: replies with the
+// protocol error and returns null when this account can't be paid.
+async function findPayableOrder(res, params, id) {
+  const orderNumber = params?.account?.[PAYME_ACCOUNT_FIELD];
+  const order = orderNumber ? await Order.findOne({ orderNumber: String(orderNumber) }) : null;
+  if (!order) {
+    replyError(res, id, PAYME_ERROR.ACCOUNT_NOT_FOUND, MSG.orderNotFound, PAYME_ACCOUNT_FIELD);
+    return null;
+  }
+  const blocker = paymentBlocker(order);
+  if (blocker) {
+    replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, blocker);
+    return null;
+  }
+  if (somToTiyin(order.totalAmount) !== Number(params?.amount)) {
+    replyError(res, id, PAYME_ERROR.INVALID_AMOUNT, MSG.invalidAmount);
+    return null;
+  }
+  return order;
+}
+
+const createdResult = (tx) => ({ create_time: tx.createTime, transaction: tx._id.toString(), state: tx.state });
+const performedResult = (tx) => ({ transaction: tx._id.toString(), perform_time: tx.performTime, state: tx.state });
+const cancelledResult = (tx) => ({ transaction: tx._id.toString(), cancel_time: tx.cancelTime, state: tx.state });
+
+const findTx = (params) => PaymeTransaction.findOne({ paymeId: String(params?.id ?? "") });
 
 async function checkPerformTransaction(res, params, id) {
-  const amount = Number(params?.amount);
-  const orderNumber = params?.account?.[PAYME_ACCOUNT_FIELD];
-  if (!orderNumber) {
-    return replyError(res, id, PAYME_ERROR.ACCOUNT_NOT_FOUND, "Order not found", { account: PAYME_ACCOUNT_FIELD });
-  }
-
-  const order = await Order.findOne({ orderNumber });
-  if (!order) {
-    return replyError(res, id, PAYME_ERROR.ACCOUNT_NOT_FOUND, "Order not found", { account: PAYME_ACCOUNT_FIELD });
-  }
-  if (order.paymentStatus === "paid") {
-    return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, "Order already paid");
-  }
-  if (somToTiyin(order.totalAmount) !== amount) {
-    return replyError(res, id, PAYME_ERROR.INVALID_AMOUNT, "Invalid amount");
-  }
-
-  reply(res, id, { allow: true });
+  const order = await findPayableOrder(res, params, id);
+  if (order) reply(res, id, { allow: true });
 }
 
-// Must be retry-safe: Payme repeats CreateTransaction verbatim if it never
-// received our response the first time, so a transaction id we've already
-// recorded has to echo the original result, not error or recreate.
+// Payme repeats CreateTransaction verbatim when our first answer never
+// reached it, so a transaction we already hold echoes its original result
+// for as long as it's still open.
+async function replyExisting(res, id, tx) {
+  if (tx.state !== PAYME_STATE.CREATED) {
+    return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.cannotPerform);
+  }
+  if (isExpired(tx)) {
+    await cancelExpired(tx);
+    return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.cannotPerform);
+  }
+  reply(res, id, createdResult(tx));
+}
+
 async function createTransaction(res, params, id) {
-  const paymeId = params?.id;
-  const amount = Number(params?.amount);
-  const orderNumber = params?.account?.[PAYME_ACCOUNT_FIELD];
+  const paymeId = params?.id ? String(params.id) : "";
+  if (!paymeId) return replyError(res, id, PAYME_ERROR.INVALID_REQUEST, MSG.invalidRequest);
 
-  if (!orderNumber) {
-    return replyError(res, id, PAYME_ERROR.ACCOUNT_NOT_FOUND, "Order not found", { account: PAYME_ACCOUNT_FIELD });
-  }
-  const order = await Order.findOne({ orderNumber });
-  if (!order) {
-    return replyError(res, id, PAYME_ERROR.ACCOUNT_NOT_FOUND, "Order not found", { account: PAYME_ACCOUNT_FIELD });
-  }
+  // Account/amount first, even for a transaction we already hold — the
+  // same order Payme's own reference implementation checks in.
+  const order = await findPayableOrder(res, params, id);
+  if (!order) return;
 
-  if (order.paymeTransId === paymeId) {
-    return reply(res, id, { create_time: order.paymeCreateTime, transaction: order._id.toString(), state: stateOf(order) });
-  }
-  // A different Payme transaction is already attached to this order — only
-  // one may ever exist per order (mirrors Click's ALREADY_PAID-style guard).
-  if (order.paymeTransId) {
-    return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, "Order already has a transaction");
-  }
-  if (order.paymentStatus === "paid") {
-    return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, "Order already paid");
-  }
-  if (somToTiyin(order.totalAmount) !== amount) {
-    return replyError(res, id, PAYME_ERROR.INVALID_AMOUNT, "Invalid amount");
+  const existing = await PaymeTransaction.findOne({ paymeId });
+  if (existing) return replyExisting(res, id, existing);
+
+  // One open transaction per order. A stale one (past the timeout) is dead
+  // anyway — close it out and let this one through; a live one means the
+  // order really is mid-payment.
+  const open = await PaymeTransaction.findOne({ order: order._id, state: PAYME_STATE.CREATED });
+  if (open) {
+    if (!isExpired(open)) return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.paymentInProgress);
+    await cancelExpired(open);
   }
 
-  order.paymeTransId = paymeId;
-  order.paymeCreateTime = Number(params.time) || Date.now();
-  await order.save();
-
-  reply(res, id, { create_time: order.paymeCreateTime, transaction: order._id.toString(), state: 1 });
+  try {
+    const tx = await PaymeTransaction.create({
+      paymeId,
+      order: order._id,
+      orderNumber: order.orderNumber,
+      amount: Number(params.amount),
+      paymeTime: Number(params.time) || Date.now(),
+      createTime: Date.now(),
+    });
+    reply(res, id, createdResult(tx));
+  } catch (err) {
+    if (err?.code !== 11000) throw err;
+    // Lost a race — either against Payme's own retry of this call, or
+    // against a second transaction for the same order.
+    const same = await PaymeTransaction.findOne({ paymeId });
+    if (same) return replyExisting(res, id, same);
+    replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.paymentInProgress);
+  }
 }
 
 async function performTransaction(res, params, id) {
-  const order = await Order.findOne({ paymeTransId: params?.id });
-  if (!order) return replyError(res, id, PAYME_ERROR.TRANSACTION_NOT_FOUND, "Transaction not found");
+  const tx = await findTx(params);
+  if (!tx) return replyError(res, id, PAYME_ERROR.TRANSACTION_NOT_FOUND, MSG.transactionNotFound);
 
-  if (order.paymentStatus === "paid") {
-    return reply(res, id, { transaction: order._id.toString(), perform_time: order.paidAt?.getTime() ?? 0, state: 2 });
+  if (tx.state === PAYME_STATE.PERFORMED) return reply(res, id, performedResult(tx));
+  if (tx.state !== PAYME_STATE.CREATED) return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.cannotPerform);
+  if (isExpired(tx)) {
+    await cancelExpired(tx);
+    return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.cannotPerform);
   }
-  if (order.paymentStatus === "failed") {
-    return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, "Transaction already cancelled");
+
+  // The order changed while this transaction sat open — e.g. paid through
+  // Click meanwhile, where performing now would charge the customer twice.
+  const order = await Order.findById(tx.order);
+  const blocker = order ? paymentBlocker(order) : MSG.orderNotFound;
+  if (blocker) {
+    await transition(tx, PAYME_STATE.CREATED, {
+      state: PAYME_STATE.CANCELLED,
+      cancelTime: Date.now(),
+      reason: PAYME_CANCEL_REASON.EXECUTION_ERROR,
+    });
+    return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, blocker);
+  }
+
+  const performed = await transition(tx, PAYME_STATE.CREATED, { state: PAYME_STATE.PERFORMED, performTime: Date.now() });
+  if (!performed) {
+    const current = await PaymeTransaction.findById(tx._id);
+    if (current?.state === PAYME_STATE.PERFORMED) return reply(res, id, performedResult(current));
+    return replyError(res, id, PAYME_ERROR.CANNOT_PERFORM, MSG.cannotPerform);
   }
 
   order.paymentStatus = "paid";
-  order.paidAt = new Date();
+  order.paidAt = new Date(performed.performTime);
   await order.save();
 
   // Касса/баланс — same one-shot guard as click.controller.js.
@@ -114,74 +235,93 @@ async function performTransaction(res, params, id) {
     await Subscription.findByIdAndUpdate(order.subscriptionPaymentFor, { paid: true, status: "active" });
   }
 
-  const adminChatId = process.env.ADMIN_TELEGRAM_CHAT_ID;
-  if (adminChatId) {
-    sendTelegramMessage(adminChatId, `💳 Оплата получена по заказу ${order.orderNumber} — ${order.totalAmount.toLocaleString("ru-RU")} сум (Payme)`, {
-      parseMode: "HTML",
-    });
-  }
+  notifyAdmin(`💳 Оплата получена по заказу ${order.orderNumber} — ${order.totalAmount.toLocaleString("ru-RU")} сум (Payme)`);
 
-  reply(res, id, { transaction: order._id.toString(), perform_time: order.paidAt.getTime(), state: 2 });
+  reply(res, id, performedResult(performed));
 }
 
 async function cancelTransaction(res, params, id) {
-  const order = await Order.findOne({ paymeTransId: params?.id });
-  if (!order) return replyError(res, id, PAYME_ERROR.TRANSACTION_NOT_FOUND, "Transaction not found");
+  const tx = await findTx(params);
+  if (!tx) return replyError(res, id, PAYME_ERROR.TRANSACTION_NOT_FOUND, MSG.transactionNotFound);
 
-  // Already cancelled — echo the same result instead of cancelling twice.
-  if (order.paymentStatus === "failed") {
-    return reply(res, id, { transaction: order._id.toString(), cancel_time: order.paymeCancelTime, state: stateOf(order) });
-  }
-  // The order's already been fulfilled (flowers delivered) — Payme's own
-  // error for exactly this case, since refunding now would mean giving the
-  // flowers away for free rather than just reversing an unfulfilled charge.
-  if (order.status === "completed") {
-    return replyError(res, id, PAYME_ERROR.CANNOT_CANCEL_FULFILLED, "Order already fulfilled");
+  if (tx.state === PAYME_STATE.CANCELLED || tx.state === PAYME_STATE.CANCELLED_AFTER_PERFORM) {
+    return reply(res, id, cancelledResult(tx));
   }
 
-  const wasPaid = order.paymentStatus === "paid";
-  order.paymentStatus = "failed";
-  order.paymeCancelledAfterPaid = wasPaid;
-  order.paymeCancelTime = Date.now();
-  order.paymeCancelReason = Number(params?.reason) || null;
-  await order.save();
+  const reason = Number(params?.reason) || null;
 
-  reply(res, id, { transaction: order._id.toString(), cancel_time: order.paymeCancelTime, state: stateOf(order) });
+  if (tx.state === PAYME_STATE.CREATED) {
+    const cancelled = await transition(tx, PAYME_STATE.CREATED, { state: PAYME_STATE.CANCELLED, cancelTime: Date.now(), reason });
+    // Moved on under us (a concurrent perform/cancel) — answer for its new state.
+    if (!cancelled) return cancelTransaction(res, params, id);
+    await markOrderFailed(tx.order);
+    return reply(res, id, cancelledResult(cancelled));
+  }
+
+  // State 2: a refund of money already taken — not once the flowers have
+  // gone out (Payme's own error for exactly this case).
+  const order = await Order.findById(tx.order);
+  if (order?.status === "completed") {
+    return replyError(res, id, PAYME_ERROR.CANNOT_CANCEL_FULFILLED, MSG.alreadyFulfilled);
+  }
+
+  const refunded = await transition(tx, PAYME_STATE.PERFORMED, {
+    state: PAYME_STATE.CANCELLED_AFTER_PERFORM,
+    cancelTime: Date.now(),
+    reason,
+  });
+  if (!refunded) return cancelTransaction(res, params, id);
+
+  if (order) {
+    await Order.updateOne({ _id: order._id }, { $set: { paymentStatus: "failed" } });
+    // Take the money back out of the bank balance. Clearing
+    // cashBalanceApplied (instead of setting cashBalanceReversed) keeps the
+    // order's Касса state right both ways: a later admin "cancelled" has
+    // nothing left to reverse, and paying this order again counts again.
+    const claimed = await Order.findOneAndUpdate(
+      { _id: order._id, cashBalanceApplied: true, cashBalanceReversed: false },
+      { $set: { cashBalanceApplied: false } }
+    );
+    if (claimed) await reverseOrderPayment(order, "Возврат Payme");
+    notifyAdmin(`↩️ Возврат Payme по заказу ${order.orderNumber} — ${order.totalAmount.toLocaleString("ru-RU")} сум`);
+  }
+
+  reply(res, id, cancelledResult(refunded));
 }
 
 async function checkTransaction(res, params, id) {
-  const order = await Order.findOne({ paymeTransId: params?.id });
-  if (!order) return replyError(res, id, PAYME_ERROR.TRANSACTION_NOT_FOUND, "Transaction not found");
+  const tx = await findTx(params);
+  if (!tx) return replyError(res, id, PAYME_ERROR.TRANSACTION_NOT_FOUND, MSG.transactionNotFound);
 
   reply(res, id, {
-    create_time: order.paymeCreateTime ?? 0,
-    perform_time: order.paymentStatus === "paid" ? (order.paidAt?.getTime() ?? 0) : 0,
-    cancel_time: order.paymeCancelTime ?? 0,
-    transaction: order._id.toString(),
-    state: stateOf(order),
-    reason: order.paymeCancelReason ?? null,
+    create_time: tx.createTime,
+    perform_time: tx.performTime,
+    cancel_time: tx.cancelTime,
+    transaction: tx._id.toString(),
+    state: tx.state,
+    reason: tx.reason,
   });
 }
 
 async function getStatement(res, params, id) {
   const from = Number(params?.from) || 0;
   const to = Number(params?.to) || Date.now();
-  const orders = await Order.find({ paymeCreateTime: { $gte: from, $lte: to } }).sort({ paymeCreateTime: 1 });
+  const txs = await PaymeTransaction.find({ paymeTime: { $gte: from, $lte: to } }).sort({ paymeTime: 1 });
 
-  const transactions = orders.map((order) => ({
-    id: order.paymeTransId,
-    time: order.paymeCreateTime,
-    amount: somToTiyin(order.totalAmount),
-    account: { [PAYME_ACCOUNT_FIELD]: order.orderNumber },
-    create_time: order.paymeCreateTime ?? 0,
-    perform_time: order.paymentStatus === "paid" ? (order.paidAt?.getTime() ?? 0) : 0,
-    cancel_time: order.paymeCancelTime ?? 0,
-    transaction: order._id.toString(),
-    state: stateOf(order),
-    reason: order.paymeCancelReason ?? null,
-  }));
-
-  reply(res, id, { transactions });
+  reply(res, id, {
+    transactions: txs.map((tx) => ({
+      id: tx.paymeId,
+      time: tx.paymeTime,
+      amount: tx.amount,
+      account: { [PAYME_ACCOUNT_FIELD]: tx.orderNumber },
+      create_time: tx.createTime,
+      perform_time: tx.performTime,
+      cancel_time: tx.cancelTime,
+      transaction: tx._id.toString(),
+      state: tx.state,
+      reason: tx.reason,
+    })),
+  });
 }
 
 // POST /api/payments/payme  (single JSON-RPC endpoint, method in the body)
@@ -191,7 +331,7 @@ export const paymeHandler = async (req, res) => {
 
   try {
     if (!checkPaymeAuth(req)) {
-      return replyError(res, id, PAYME_ERROR.INSUFFICIENT_PRIVILEGE, "Insufficient privilege to perform this method");
+      return replyError(res, id, PAYME_ERROR.INSUFFICIENT_PRIVILEGE, MSG.noPrivilege);
     }
 
     switch (method) {
@@ -208,10 +348,10 @@ export const paymeHandler = async (req, res) => {
       case "GetStatement":
         return await getStatement(res, params, id);
       default:
-        return replyError(res, id, PAYME_ERROR.METHOD_NOT_FOUND, "Method not found", method);
+        return replyError(res, id, PAYME_ERROR.METHOD_NOT_FOUND, MSG.methodNotFound, method);
     }
   } catch (err) {
     console.error("[payme] handler failed:", err);
-    return replyError(res, id, PAYME_ERROR.SYSTEM_ERROR, "Internal error");
+    return replyError(res, id, PAYME_ERROR.SYSTEM_ERROR, MSG.systemError);
   }
 };

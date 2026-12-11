@@ -14,6 +14,25 @@ export const PAYME_ERROR = {
   SYSTEM_ERROR: -32400,
 };
 
+// Transaction states as the protocol numbers them (CheckTransaction's
+// `state`): created/awaiting perform, performed, cancelled before perform,
+// cancelled (refunded) after perform.
+export const PAYME_STATE = {
+  CREATED: 1,
+  PERFORMED: 2,
+  CANCELLED: -1,
+  CANCELLED_AFTER_PERFORM: -2,
+};
+
+// A transaction still in state 1 this long after creation can no longer be
+// performed — the protocol cancels it with reason 4 instead.
+export const PAYME_TIMEOUT_MS = 12 * 60 * 60 * 1000;
+
+export const PAYME_CANCEL_REASON = {
+  EXECUTION_ERROR: 3,
+  TIMEOUT: 4,
+};
+
 // Payme's `account` object echoes back whichever field name is configured
 // as this cashbox's "Account parameters" in the Payme cabinet — must match
 // exactly, on both sides, or every call 404s on "account not found".
